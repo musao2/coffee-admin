@@ -1,16 +1,28 @@
-import { useState } from 'react'
-import { LuAlertCircle, LuBan, LuDownload, LuReceipt, LuStore, LuTrendingDown, LuTrendingUp, LuWallet } from 'react-icons/lu'
+import { useEffect, useState } from 'react'
+import {
+  LuAlertCircle, LuArrowDown, LuArrowUp, LuBan, LuDownload, LuEye, LuEyeOff, LuFolderPlus,
+  LuPencil, LuReceipt, LuStore, LuTrash2, LuTrendingDown, LuTrendingUp, LuWallet,
+} from 'react-icons/lu'
+import { supabase } from '../lib/supabase'
 import { rpc, useRpc } from '../lib/useRpc'
 import { dateTime, num, som } from '../lib/format'
 import Stat from '../components/Stat'
+import Modal from '../components/Modal'
 import ReasonModal from '../components/ReasonModal'
+import ExpensesCalendar from '../components/ExpensesCalendar'
 import { PageHead, Period, useCafes } from './AdminPanel'
 
-// Admin: kassalar kiritgan barcha xarajatlar
+const DEFAULT_CATS = ['Mahsulot', 'Kofe donasi', 'Sut', 'Kommunal', 'Ijara', 'Ish haqi', 'Tozalash', 'Ta’mirlash', 'Transport', 'Boshqa']
+
+// Admin: kassalar kiritgan barcha xarajatlar va xarajat kategoriyalari
 export default function AdminExpenses() {
   const [days, setDays] = useState(1)
   const [cafe, setCafe] = useState('')
   const [cancel, setCancel] = useState(null)
+  const [calTick, setCalTick] = useState(0)
+  const [cats, setCats] = useState([])
+  const [editCat, setEditCat] = useState(null)
+  const [catError, setCatError] = useState('')
   const [cafes] = useCafes()
   const { data, error, loading, reload } = useRpc('admin_expenses', { p_days: days, p_cafe: cafe || null }, [days, cafe])
   const v = (x, f = som) => (data ? f(x) : '…')
@@ -18,9 +30,52 @@ export default function AdminExpenses() {
   const maxCat = data?.by_category?.[0]?.total || 1
   const label = days === 1 ? 'Bugungi' : `${days} kunlik`
 
+  const loadCats = () =>
+    supabase
+      .from('expense_categories')
+      .select('*')
+      .order('sort')
+      .order('name')
+      .then(({ data: rows, error: err }) => {
+        if (err) {
+          setCats(DEFAULT_CATS.map((name, i) => ({ id: name, name, sort: i + 1, is_active: true, virtual: true })))
+        } else {
+          setCats(rows || [])
+          setCatError('')
+        }
+      })
+
+  useEffect(() => { loadCats() }, [])
+
+  const moveCat = async (i, d) => {
+    const arr = [...cats]
+    const j = i + d
+    if (j < 0 || j >= arr.length) return
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+    setCats(arr)
+    setCatError('')
+    try { await rpc('admin_sort_expense_categories', { p_ids: arr.map((c) => c.id) }) }
+    catch (e) { setCatError(e.message); loadCats() }
+  }
+
+  const toggleCat = async (c) => {
+    setCatError('')
+    try {
+      await rpc('admin_upsert_expense_category', { p_id: c.id, p_name: c.name, p_sort: c.sort, p_active: !c.is_active })
+      loadCats()
+    } catch (e) { setCatError(e.message) }
+  }
+
+  const removeCat = async (c) => {
+    if (!window.confirm(`“${c.name}” xarajat kategoriyasi o‘chirilsinmi?`)) return
+    setCatError('')
+    try { await rpc('admin_delete_expense_category', { p_id: c.id }); loadCats() }
+    catch (e) { setCatError(e.message) }
+  }
+
   const doCancel = async (note) => {
     await rpc('admin_cancel_expense', { p_id: cancel.id, p_note: note })
-    setCancel(null); reload()
+    setCancel(null); reload(); setCalTick((n) => n + 1)
   }
 
   const exportCsv = () => {
@@ -36,6 +91,7 @@ export default function AdminExpenses() {
   return (
     <div className="page">
       <PageHead title="Xarajatlar" icon={LuWallet} sub="Kassalar kiritgan kunlik xarajatlar — har biri izoh bilan">
+        <button className="btn btn-primary btn-sm" onClick={() => setEditCat({ name: '', is_active: true })}><LuFolderPlus size={15} /> Kategoriya</button>
         <button className="btn btn-outline btn-sm" onClick={exportCsv} disabled={!data?.items?.length}><LuDownload size={15} /> Excel (CSV)</button>
       </PageHead>
 
@@ -53,6 +109,8 @@ export default function AdminExpenses() {
         <Stat icon={LuTrendingUp} label={`${label} tushum`} value={v(data?.revenue)} />
         <Stat icon={LuTrendingDown} label="Sof (tushum − xarajat)" value={data ? <span className={net >= 0 ? 'pos' : 'neg'}>{som(net)}</span> : '…'} wide />
       </div>
+
+      <ExpensesCalendar cafe={cafe} cafeName={cafes.find((c) => c.id === cafe)?.name || ''} refreshKey={calTick} onCancel={setCancel} />
 
       <div className="live-grid">
         <section className="panel">
@@ -84,6 +142,42 @@ export default function AdminExpenses() {
         </section>
 
         <div className="stack" style={{ gap: 16 }}>
+          <section className="panel">
+            <div className="panel-head">
+              <h3><LuFolderPlus size={18} /> Xarajat kategoriyalari</h3>
+              <button className="btn btn-outline btn-sm" onClick={() => setEditCat({ name: '', is_active: true })}><LuFolderPlus size={14} /> Qo‘shish</button>
+            </div>
+            <div className="panel-body">
+              {catError && <div className="alert err" style={{ marginBottom: 8 }}><LuAlertCircle size={18} />{catError}</div>}
+              {cats.length === 0 && <p className="muted small" style={{ padding: '8px 0' }}>Kategoriya yo‘q — “Qo‘shish” tugmasi bilan kiriting</p>}
+              <ul className="mini-list">
+                {cats.map((c, i) => (
+                  <li key={c.id} style={c.is_active ? null : { opacity: 0.55 }}>
+                    <div className="row" style={{ gap: 2 }}>
+                      <button className="icon-btn sm" onClick={() => moveCat(i, -1)} disabled={i === 0 || c.virtual} aria-label="Yuqoriga"><LuArrowUp size={15} /></button>
+                      <button className="icon-btn sm" onClick={() => moveCat(i, 1)} disabled={i === cats.length - 1 || c.virtual} aria-label="Pastga"><LuArrowDown size={15} /></button>
+                    </div>
+                    <div className="grow">
+                      <b>{c.name} {!c.is_active && <span className="tag off">kassada ko‘rinmaydi</span>}</b>
+                    </div>
+                    {!c.virtual && (
+                      <div className="row" style={{ gap: 4 }}>
+                        <button className="icon-btn sm" onClick={() => toggleCat(c)} title={c.is_active ? 'Kassada yashirish' : 'Kassada ko‘rsatish'} aria-label="Ko‘rinish">{c.is_active ? <LuEye size={15} /> : <LuEyeOff size={15} />}</button>
+                        <button className="icon-btn sm" onClick={() => setEditCat(c)} aria-label="Tahrirlash"><LuPencil size={15} /></button>
+                        <button className="icon-btn sm" onClick={() => removeCat(c)} aria-label="O‘chirish"><LuTrash2 size={15} /></button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {cats.some((c) => c.virtual) && (
+                <div className="alert warn" style={{ marginTop: 8 }}>
+                  <LuAlertCircle size={18} />Kategoriyalarni boshqarish uchun Supabase’da <code>expense_categories</code> SQL kodini ishga tushiring.
+                </div>
+              )}
+            </div>
+          </section>
+
           <section className="panel">
             <div className="panel-head"><h3><LuWallet size={18} /> Turlar bo‘yicha</h3></div>
             <div className="panel-body">
@@ -130,6 +224,54 @@ export default function AdminExpenses() {
           onClose={() => setCancel(null)}
         />
       )}
+
+      {editCat && (
+        <ExpenseCategoryModal
+          c={editCat}
+          onClose={() => setEditCat(null)}
+          onDone={() => { setEditCat(null); loadCats(); reload(); setCalTick((n) => n + 1) }}
+        />
+      )}
     </div>
+  )
+}
+
+function ExpenseCategoryModal({ c, onClose, onDone }) {
+  const [name, setName] = useState(c.name || '')
+  const [active, setActive] = useState(c.is_active !== false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try {
+      await rpc('admin_upsert_expense_category', {
+        p_id: c.virtual ? null : (c.id || null),
+        p_name: name,
+        p_sort: c.sort ?? null,
+        p_active: active,
+      })
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title={c.id && !c.virtual ? 'Kategoriyani tahrirlash' : 'Yangi xarajat kategoriyasi'} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <label className="field">
+          <span>Nomi</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Masalan: Ish haqi" autoFocus required />
+        </label>
+        {c.id && !c.virtual && <p className="muted small">Nomi o‘zgarsa, shu kategoriyadagi avvalgi xarajatlar ham yangi nomga o‘tadi.</p>}
+        <label className="check">
+          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Kassada ko‘rinadi
+        </label>
+        {error && <div className="alert err"><LuAlertCircle size={18} />{error}</div>}
+        <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
+      </form>
+    </Modal>
   )
 }

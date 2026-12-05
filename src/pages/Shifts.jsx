@@ -3,6 +3,7 @@ import { LuAlertCircle, LuClock, LuLock, LuStore, LuTrendingDown, LuTrendingUp, 
 import { useRpc } from '../lib/useRpc'
 import { dateTime, num, som } from '../lib/format'
 import Stat from '../components/Stat'
+import ShiftsCalendar from '../components/ShiftsCalendar'
 import { PageHead, Period, useCafes } from './AdminPanel'
 
 const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '')
@@ -41,6 +42,8 @@ export default function Shifts() {
         <Stat icon={LuTrendingUp} label="Smenalar tushumi" value={data ? som(paid) : '…'} dark />
         <Stat icon={LuTrendingDown} label="Kamomad (jami)" value={data ? som(-shortage) : '…'} hint={extra ? `Ortiqcha: ${som(extra)}` : ''} />
       </div>
+
+      <ShiftsCalendar cafe={cafe} cafeName={cafes.find((c) => c.id === cafe)?.name || ''} />
 
       {loading && !data && <div className="skeleton"><div /><div /></div>}
       {data && list.length === 0 && <div className="empty"><LuClock size={32} />Bu davrda smena ochilmagan</div>}
