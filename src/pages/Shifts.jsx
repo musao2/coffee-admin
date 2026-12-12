@@ -3,8 +3,8 @@ import { LuAlertCircle, LuClock, LuLock, LuStore, LuTrendingDown, LuTrendingUp, 
 import { useRpc } from '../lib/useRpc'
 import { dateTime, num, som } from '../lib/format'
 import Stat from '../components/Stat'
-import ShiftsCalendar from '../components/ShiftsCalendar'
 import { PageHead, Period, useCafes } from './AdminPanel'
+import { fetchDays, inPeriod, isRange } from '../lib/period'
 
 const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '')
 const dur = (a, b) => { const m = Math.max(0, Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 60000)); return m < 60 ? `${m} daq` : `${Math.floor(m / 60)} soat ${m % 60} daq` }
@@ -14,8 +14,9 @@ export default function Shifts() {
   const [days, setDays] = useState(7)
   const [cafe, setCafe] = useState('')
   const [cafes] = useCafes()
-  const { data, error, loading } = useRpc('admin_shifts', { p_days: days, p_cafe: cafe || null }, [days, cafe])
-  const list = data || []
+  const { data, error, loading } = useRpc('admin_shifts', { p_days: fetchDays(days), p_cafe: cafe || null }, [days, cafe])
+  // kalendardan oraliq tanlansa — o'sha kunlarda ochilgan smenalar
+  const list = (data || []).filter((s) => !isRange(days) || inPeriod(days, s.opened_at))
   const open = list.filter((s) => s.is_open)
   const closed = list.filter((s) => !s.is_open)
   const paid = list.reduce((a, s) => a + Number(s.paid), 0)
@@ -42,8 +43,6 @@ export default function Shifts() {
         <Stat icon={LuTrendingUp} label="Smenalar tushumi" value={data ? som(paid) : '…'} dark />
         <Stat icon={LuTrendingDown} label="Kamomad (jami)" value={data ? som(-shortage) : '…'} hint={extra ? `Ortiqcha: ${som(extra)}` : ''} />
       </div>
-
-      <ShiftsCalendar cafe={cafe} cafeName={cafes.find((c) => c.id === cafe)?.name || ''} />
 
       {loading && !data && <div className="skeleton"><div /><div /></div>}
       {data && list.length === 0 && <div className="empty"><LuClock size={32} />Bu davrda smena ochilmagan</div>}

@@ -91,13 +91,8 @@ export default function AdminPanel() {
   )
 }
 
-export function Period({ value, onChange, options = [[1, 'Bugun'], [7, '7 kun'], [30, '30 kun'], [365, 'Yil']] }) {
-  return (
-    <div className="seg">
-      {options.map(([d, l]) => <button key={d} className={value === d ? 'on' : ''} onClick={() => onChange(d)}>{l}</button>)}
-    </div>
-  )
-}
+// Davr tanlagich (tayyor tugmalar + kalendardan oraliq) — components/Period.jsx
+export { default as Period } from '../components/Period'
 
 export function PageHead({ title, sub, icon: Icon, children }) {
   return (

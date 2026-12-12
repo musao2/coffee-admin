@@ -5,6 +5,7 @@ import { dateTime, num, statusLabel, typeLabel } from '../lib/format'
 import ReceiptModal from '../components/Receipt'
 import ReasonModal from '../components/ReasonModal'
 import { PageHead, Period, useCafes } from './AdminPanel'
+import { fetchDays, inPeriod, isRange, rangeText } from '../lib/period'
 
 export default function Transactions() {
   const [days, setDays] = useState(7)
@@ -15,8 +16,12 @@ export default function Transactions() {
   const [search, setSearch] = useState('')
   const [receiptId, setReceiptId] = useState(null)
   const [cafes] = useCafes()
-  const args = { p_days: days, p_cafe: cafe || null, p_type: type || null, p_status: status || null, p_search: search || null, p_limit: 300 }
-  const { data, error, loading, reload } = useRpc('admin_transactions', args, [days, cafe, type, status, search])
+  const limit = isRange(days) ? 3000 : 300
+  const args = { p_days: fetchDays(days), p_cafe: cafe || null, p_type: type || null, p_status: status || null, p_search: search || null, p_limit: limit }
+  const { data: raw, error, loading, reload } = useRpc('admin_transactions', args, [days, cafe, type, status, search])
+  // kalendardan oraliq tanlansa — faqat o'sha kunlardagi cheklar
+  const data = raw && isRange(days) ? raw.filter((r) => inPeriod(days, r.confirmed_at || r.created_at)) : raw
+  const truncated = isRange(days) && raw?.length >= limit
 
   const [reverseTx, setReverseTx] = useState(null)
   const doReverse = async (note) => {
@@ -68,6 +73,8 @@ export default function Transactions() {
       </div>
 
       {error && <div className="alert err"><LuAlertCircle size={18} />{error}</div>}
+      {truncated && <div className="alert warn"><LuAlertCircle size={18} />{rangeText(days)} oralig‘ida cheklar juda ko‘p — oxirgi {limit} tasi ichidan ko‘rsatilmoqda, eski kunlar to‘liq chiqmasligi mumkin. Oraliqni qisqartiring yoki kofexona bo‘yicha filtrlang.</div>}
+      {isRange(days) && data && <p className="muted small period-note">{rangeText(days)} · {data.length} ta chek</p>}
       {loading && !data && <div className="skeleton"><div /><div /><div /></div>}
       {data?.length === 0 && <div className="empty"><LuReceipt size={32} />Hech narsa topilmadi</div>}
       {data?.length > 0 && (

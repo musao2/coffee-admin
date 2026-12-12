@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   LuAlertCircle, LuArrowDown, LuArrowUp, LuBan, LuDownload, LuEye, LuEyeOff, LuFolderPlus,
   LuPencil, LuReceipt, LuStore, LuTrash2, LuTrendingDown, LuTrendingUp, LuWallet,
@@ -9,8 +9,63 @@ import { dateTime, num, som } from '../lib/format'
 import Stat from '../components/Stat'
 import Modal from '../components/Modal'
 import ReasonModal from '../components/ReasonModal'
-import ExpensesCalendar from '../components/ExpensesCalendar'
 import { PageHead, Period, useCafes } from './AdminPanel'
+import { fetchDays, inPeriod, isRange, rangeText } from '../lib/period'
+
+const PAID = new Set(['confirmed', 'sold'])
+
+// Oraliq tanlanganda: server bergan ro'yxatni kunlar bo'yicha filtrlab, jamilarni qayta hisoblaymiz
+function summarizeRange(items, revenue) {
+  const active = items.filter((x) => x.status === 'active')
+  const group = (key, make) => {
+    const m = new Map()
+    for (const x of active) {
+      const k = key(x)
+      const g = m.get(k) || make(x)
+      g.cnt += 1
+      g.total += Number(x.amount) || 0
+      m.set(k, g)
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total)
+  }
+  return {
+    items,
+    total: active.reduce((a, x) => a + (Number(x.amount) || 0), 0),
+    count: active.length,
+    revenue,
+    by_category: group((x) => x.category, (x) => ({ category: x.category, cnt: 0, total: 0 })),
+    by_cafe: group((x) => x.cafe_name, (x) => ({ id: x.cafe_name, name: x.cafe_name, cnt: 0, total: 0 })),
+  }
+}
+
+// Oraliq uchun tushum: kofexona tanlanmagan bo'lsa Hisobotdagi kunlik tushumdan,
+// tanlangan bo'lsa shu kofexona cheklaridan (to'langan summa) hisoblanadi
+function useRangeRevenue(period, cafe) {
+  const [rev, setRev] = useState(null)
+  useEffect(() => {
+    if (!isRange(period)) return
+    let off = false
+    setRev(null)
+    ;(async () => {
+      try {
+        let total = 0
+        if (!cafe) {
+          const st = await rpc('admin_stats', { p_days: fetchDays(period) })
+          for (const d of st?.daily || []) if (inPeriod(period, d.day)) total += Number(d.paid) || 0
+        } else {
+          const tx = await rpc('admin_transactions', { p_days: fetchDays(period), p_cafe: cafe, p_type: null, p_status: null, p_search: null, p_limit: 5000 })
+          for (const r of tx || []) {
+            if (r.type === 'adjust' || !PAID.has(r.status) || !inPeriod(period, r.confirmed_at || r.created_at)) continue
+            total += (Number(r.amount) || 0) - (Number(r.discount) || 0) - (Number(r.balance_used) || 0)
+          }
+        }
+        if (!off) setRev(total)
+      } catch { if (!off) setRev(NaN) }
+    })()
+    return () => { off = true }
+  }, [period, cafe])
+  return rev
+}
 
 const DEFAULT_CATS = ['Mahsulot', 'Kofe donasi', 'Sut', 'Kommunal', 'Ijara', 'Ish haqi', 'Tozalash', 'Ta’mirlash', 'Transport', 'Boshqa']
 
@@ -19,16 +74,21 @@ export default function AdminExpenses() {
   const [days, setDays] = useState(1)
   const [cafe, setCafe] = useState('')
   const [cancel, setCancel] = useState(null)
-  const [calTick, setCalTick] = useState(0)
   const [cats, setCats] = useState([])
   const [editCat, setEditCat] = useState(null)
   const [catError, setCatError] = useState('')
   const [cafes] = useCafes()
-  const { data, error, loading, reload } = useRpc('admin_expenses', { p_days: days, p_cafe: cafe || null }, [days, cafe])
-  const v = (x, f = som) => (data ? f(x) : '…')
-  const net = data ? data.revenue - data.total : 0
+  const { data: raw, error, loading, reload } = useRpc('admin_expenses', { p_days: fetchDays(days), p_cafe: cafe || null }, [days, cafe])
+  const rangeRevenue = useRangeRevenue(days, cafe)
+  const data = useMemo(
+    () => (raw && isRange(days) ? summarizeRange((raw.items || []).filter((x) => inPeriod(days, x.created_at)), rangeRevenue) : raw),
+    [raw, days, rangeRevenue],
+  )
+  const revReady = data && data.revenue != null && !Number.isNaN(data.revenue)
+  const v = (x, f = som) => (data && x != null && !Number.isNaN(x) ? f(x) : data && Number.isNaN(x) ? '—' : '…')
+  const net = revReady ? data.revenue - data.total : 0
   const maxCat = data?.by_category?.[0]?.total || 1
-  const label = days === 1 ? 'Bugungi' : `${days} kunlik`
+  const label = isRange(days) ? rangeText(days) : days === 1 ? 'Bugungi' : `${days} kunlik`
 
   const loadCats = () =>
     supabase
@@ -46,6 +106,23 @@ export default function AdminExpenses() {
       })
 
   useEffect(() => { loadCats() }, [])
+
+  // Oxirgi 90 kunda xarajatlarda ishlatilgan, lekin kategoriyalar ro'yxatida yo'q turlar.
+  // Ular ro'yxatda bo'lmasa kassa ularni ko'rsatmasligi mumkin — kassir "Boshqa"ni tanlab qo'yadi.
+  const [usedCats, setUsedCats] = useState([])
+  useEffect(() => {
+    rpc('admin_expenses', { p_days: 90, p_cafe: null })
+      .then((d) => setUsedCats([...new Set((d?.items || []).map((x) => x.category).filter(Boolean))]))
+      .catch(() => setUsedCats([]))
+  }, [])
+  const missingCats = cats.some((c) => c.virtual)
+    ? []
+    : usedCats.filter((u) => !cats.some((c) => c.name.trim().toLowerCase() === u.trim().toLowerCase()))
+  const addMissing = async (name) => {
+    setCatError('')
+    try { await rpc('admin_upsert_expense_category', { p_id: null, p_name: name, p_sort: null, p_active: true }); loadCats() }
+    catch (e) { setCatError(e.message) }
+  }
 
   const moveCat = async (i, d) => {
     const arr = [...cats]
@@ -75,7 +152,7 @@ export default function AdminExpenses() {
 
   const doCancel = async (note) => {
     await rpc('admin_cancel_expense', { p_id: cancel.id, p_note: note })
-    setCancel(null); reload(); setCalTick((n) => n + 1)
+    setCancel(null); reload()
   }
 
   const exportCsv = () => {
@@ -107,10 +184,8 @@ export default function AdminExpenses() {
       <div className="stats">
         <Stat icon={LuWallet} label={`${label} xarajat`} value={v(data?.total)} dark hint={data ? `${data.count} ta yozuv` : ''} />
         <Stat icon={LuTrendingUp} label={`${label} tushum`} value={v(data?.revenue)} />
-        <Stat icon={LuTrendingDown} label="Sof (tushum − xarajat)" value={data ? <span className={net >= 0 ? 'pos' : 'neg'}>{som(net)}</span> : '…'} wide />
+        <Stat icon={LuTrendingDown} label="Sof (tushum − xarajat)" value={revReady ? <span className={net >= 0 ? 'pos' : 'neg'}>{som(net)}</span> : data && Number.isNaN(data.revenue) ? '—' : '…'} wide />
       </div>
-
-      <ExpensesCalendar cafe={cafe} cafeName={cafes.find((c) => c.id === cafe)?.name || ''} refreshKey={calTick} onCancel={setCancel} />
 
       <div className="live-grid">
         <section className="panel">
@@ -170,6 +245,17 @@ export default function AdminExpenses() {
                   </li>
                 ))}
               </ul>
+              {missingCats.length > 0 && (
+                <div className="alert warn" style={{ marginBottom: 8, display: 'grid', gap: 8 }}>
+                  <span className="row" style={{ gap: 8, alignItems: 'flex-start' }}><LuAlertCircle size={18} style={{ flex: 'none' }} />
+                    <span>Bu turlar xarajatlarda ishlatilgan, lekin ro‘yxatda yo‘q. Kassada doim chiqishi uchun ro‘yxatga qo‘shing:</span></span>
+                  <span className="row wrap" style={{ gap: 6 }}>
+                    {missingCats.map((m) => (
+                      <button key={m} className="btn btn-outline btn-sm" onClick={() => addMissing(m)}><LuFolderPlus size={14} /> {m}</button>
+                    ))}
+                  </span>
+                </div>
+              )}
               {cats.some((c) => c.virtual) && (
                 <div className="alert warn" style={{ marginTop: 8 }}>
                   <LuAlertCircle size={18} />Kategoriyalarni boshqarish uchun Supabase’da <code>expense_categories</code> SQL kodini ishga tushiring.
@@ -229,7 +315,7 @@ export default function AdminExpenses() {
         <ExpenseCategoryModal
           c={editCat}
           onClose={() => setEditCat(null)}
-          onDone={() => { setEditCat(null); loadCats(); reload(); setCalTick((n) => n + 1) }}
+          onDone={() => { setEditCat(null); loadCats(); reload() }}
         />
       )}
     </div>
