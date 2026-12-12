@@ -17,17 +17,26 @@ export const RECEIPT_FOOTER = {
   instagram: 'coffeegram.uz',
 }
 
-export const CUSTOMER_URL = (cleanEnv(import.meta.env.VITE_CUSTOMER_URL) || window.location.origin).replace(/\/+$/, '')
+// Mijoz ilovasi — chekdagi QR'lar doim shu saytga olib boradi.
+// Env'da haqiqiy domen bo'lmasa (bo'sh yoki localhost) — standart manzil ishlatiladi,
+// aks holda QR kassa saytining o'ziga olib borib qo'yardi.
+const DEFAULT_CUSTOMER_URL = 'https://coffee-user-tan.vercel.app'
+const envCustomerUrl = cleanEnv(import.meta.env.VITE_CUSTOMER_URL).replace(/\/+$/, '')
+export const CUSTOMER_URL =
+  envCustomerUrl && /^https?:\/\//.test(envCustomerUrl) && (import.meta.env.DEV || !/\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(envCustomerUrl))
+  && envCustomerUrl !== window.location.origin // kassa/admin saytining o'zi bo'lmasin
+    ? envCustomerUrl
+    : DEFAULT_CUSTOMER_URL
 
-// Telegram bot (masalan COFFEEGRAMURGUTBOT). Qo'yilgan bo'lsa — QR'lar botga olib boradi:
-// oddiy kamera bilan skanerlanganda Telegram ochiladi va bot ichidagi Coffeegram ilovasida shtamp olinadi.
+// Telegram bot nomi (faqat matnda ko'rsatish uchun). QR'lar botga emas, mijoz saytiga olib boradi.
 export const TELEGRAM_BOT = cleanEnv(import.meta.env.VITE_TELEGRAM_BOT).replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '')
 
-// Buyurtma QR'i: bot bo'lsa t.me/<bot>?startapp=<token>, bo'lmasa mijoz saytining /scan sahifasi
-export const scanLink = (token) =>
-  TELEGRAM_BOT ? `https://t.me/${TELEGRAM_BOT}?startapp=${token}` : `${CUSTOMER_URL}/scan?t=${token}`
+// Buyurtma QR'i: telefon kamerasida skanerlansa mijoz saytining /scan sahifasi ochiladi,
+// u yerda buyurtma ko'rinadi va tasdiqlansa +1 shtamp qo'shiladi.
+// Mijoz ilovasi ichidagi skaner ham shu havoladan tokenni o'qiydi.
+export const scanLink = (token) => `${CUSTOMER_URL}/scan?t=${token}`
 // Chek pastidagi QR: kartochkani ochish
-export const cardLink = () => (TELEGRAM_BOT ? `https://t.me/${TELEGRAM_BOT}?startapp=card` : CUSTOMER_URL)
+export const cardLink = () => CUSTOMER_URL
 
 // Chek: termal printer (58/80mm) uchun, window.print() bilan chiqariladi
 export function ReceiptPaper({ r, qr }) {
@@ -122,7 +131,7 @@ export default function ReceiptModal({ id, onClose, actions }) {
       {data && (
         <>
           <div className="print-area">
-            <ReceiptPaper r={data} qr={{ value: cardLink(), label: TELEGRAM_BOT ? `Telegram: @${TELEGRAM_BOT} — kofe kartochkangiz` : 'Skanerlang: kofe kartochkangiz va cheklaringiz' }} />
+            <ReceiptPaper r={data} qr={{ value: cardLink(), label: 'Skanerlang: kofe kartochkangiz va cheklaringiz' }} />
           </div>
           <div className="modal-actions">
             <button className="btn btn-primary" onClick={() => window.print()}><LuPrinter size={18} /> Chop etish</button>
@@ -186,7 +195,7 @@ export async function printNode(element) {
 export async function printReceipt(id) {
   const { data, error } = await supabase.rpc('get_receipt', { p_id: id })
   if (error) throw new Error(errText(error))
-  await printNode(<ReceiptPaper r={data} qr={{ value: cardLink(), label: TELEGRAM_BOT ? `Telegram: @${TELEGRAM_BOT} — kofe kartochkangiz` : 'Skanerlang: kofe kartochkangiz va cheklaringiz' }} />)
+  await printNode(<ReceiptPaper r={data} qr={{ value: cardLink(), label: 'Skanerlang: kofe kartochkangiz va cheklaringiz' }} />)
 }
 
 export function printPendingReceipt(r, qrValue) {
