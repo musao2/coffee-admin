@@ -74,6 +74,7 @@ export default function AdminExpenses() {
   const [days, setDays] = useState(1)
   const [cafe, setCafe] = useState('')
   const [cancel, setCancel] = useState(null)
+  const [editExpense, setEditExpense] = useState(null)
   const [cats, setCats] = useState([])
   const [editCat, setEditCat] = useState(null)
   const [catError, setCatError] = useState('')
@@ -208,7 +209,12 @@ export default function AdminExpenses() {
                   </div>
                   <div className="list-end">
                     <span className="feed-amt num" style={x.status === 'cancelled' ? { textDecoration: 'line-through' } : null}>−{num(x.amount)}</span>
-                    {x.status === 'active' && <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => setCancel(x)}><LuBan size={14} /> Bekor</button>}
+                    {x.status === 'active' && (
+                      <div className="row" style={{ gap: 4 }}>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditExpense(x)} title="Turini o‘zgartirish"><LuPencil size={14} /> Turi</button>
+                        <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => setCancel(x)}><LuBan size={14} /> Bekor</button>
+                      </div>
+                    )}
                   </div>
                 </li>
               ))}
@@ -318,6 +324,15 @@ export default function AdminExpenses() {
           onDone={() => { setEditCat(null); loadCats(); reload() }}
         />
       )}
+
+      {editExpense && (
+        <EditExpenseCategoryModal
+          expense={editExpense}
+          cats={cats}
+          onClose={() => setEditExpense(null)}
+          onDone={() => { setEditExpense(null); reload() }}
+        />
+      )}
     </div>
   )
 }
@@ -354,6 +369,44 @@ function ExpenseCategoryModal({ c, onClose, onDone }) {
         {c.id && !c.virtual && <p className="muted small">Nomi o‘zgarsa, shu kategoriyadagi avvalgi xarajatlar ham yangi nomga o‘tadi.</p>}
         <label className="check">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Kassada ko‘rinadi
+        </label>
+        {error && <div className="alert err"><LuAlertCircle size={18} />{error}</div>}
+        <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
+      </form>
+    </Modal>
+  )
+}
+
+function EditExpenseCategoryModal({ expense, cats, onClose, onDone }) {
+  const options = [...new Set([...cats.map((c) => c.name), expense.category].filter(Boolean))]
+  const [category, setCategory] = useState(expense.category || options[0] || 'Boshqa')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try {
+      await rpc('admin_update_expense_category', { p_id: expense.id, p_category: category })
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="Xarajat turini o‘zgartirish" onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        <p className="muted small">
+          <b>{som(expense.amount)}</b> · {expense.note}
+        </p>
+        <label className="field">
+          <span>Yangi turi</span>
+          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            {options.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
         </label>
         {error && <div className="alert err"><LuAlertCircle size={18} />{error}</div>}
         <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
